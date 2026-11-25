@@ -1,0 +1,38 @@
+[project]
+name = "court-map"
+version = "0.1.0"
+description = "Rebuild a basketball possession as a top-down court map from broadcast video."
+requires-python = ">=3.12"
+dependencies = [
+    "easyocr==1.7.2",
+    "numpy==2.5.5",
+    "opencv-python==5.1.0.95",
+    "scikit-learn==1.10.0",
+    "torch==2.15.0",
+    "ultralytics==8.4.239",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "mypy==2.4.1", "ruff==0.17.7"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["ultralytics.*", "sklearn.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 120

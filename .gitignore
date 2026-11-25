@@ -1,0 +1,9 @@
+.venv/
+data/
+__pycache__/
+*.mp4
+models/
+*.pt
+.venv
+*.nosync/
+*.egg-info/
