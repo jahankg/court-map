@@ -2,6 +2,8 @@
 
 Rebuild a basketball possession as a top-down court map from ordinary broadcast video. No sensors, no tracking data, just the pixels.
 
+![Broadcast clip with player boxes above, and the live court map below](docs/demo.gif)
+
 The idea comes from a football version I saw that overlays boxes on the clip and plots the players on a field below it. This does the same for a half-court basketball possession: boxes and jersey numbers on the clip, and a live 94 x 50 ft court map under it with team colors, route trails, the ball, passes and shots.
 
 Input: a short broadcast clip of one half-court possession.
