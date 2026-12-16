@@ -11,6 +11,7 @@ with digits only. Numbers are 0-99. Frames are counted by frame index.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ import numpy as np
 
 from court_map.detect import Box
 from court_map.io import ImageArray
+from court_map.passes import CourtPoint
 from court_map.player_tracks import majority_vote
 from court_map.teams import Team
 
@@ -32,6 +34,10 @@ MIN_NUMBER_VOTES = 5  # reads a track needs for its top number to be shown
 MIN_SWAP_RUN_FRAMES = 20  # a team run this long, with its own number, is a different player
 MIN_SWAP_READS = 3  # reads of that run's number, and of the rest of the track's number
 NUMBER_DOMINANCE = 1.25  # the top number needs this many times the votes of the runner-up
+MAX_JOIN_GAP_FRAMES = 45  # an unread piece is joined to a numbered one at most this many frames apart (1.5 s at 30 fps)
+MAX_JOIN_SPEED_FT_PER_FRAME = 0.5  # fastest a player runs between the two pieces (15 ft/s at 30 fps)
+JOIN_SLACK_FT = 3.0  # extra distance allowed for projection jitter, feet
+JOIN_AMBIGUITY_FT = 2.0  # two numbered players this close in how well they fit leave the piece unjoined
 
 
 class NumberReader(Protocol):
@@ -327,3 +333,80 @@ def split_swapped_tracks(
                 result[frame][slot] = next_id
             next_id += 1
     return result
+
+
+def join_unread_tracks(
+    frame_indices: Sequence[int],
+    track_ids: Sequence[Sequence[int]],
+    positions: Sequence[Sequence[CourtPoint]],
+    numbers: Sequence[Sequence[int | None]],
+    teams: Sequence[Sequence[Team | None]],
+) -> list[list[int]]:
+    """Give a track piece with no number read the id of the numbered player it continues.
+
+    A player is often read on only part of the clip: the other part is a separate
+    piece with no readable number. If such a piece starts (or ends) a short while
+    after (before) a numbered piece of the same team ends (starts), never shares a
+    frame with it, and is reachable at a running pace, it is that player, so it takes
+    the numbered piece's id and so, later, its number. A piece that two numbered
+    players could equally be is left alone.
+
+    Args:
+        frame_indices: Each frame's index, increasing.
+        track_ids: Track id per player per frame.
+        positions: Court position (x_ft, y_ft) per player per frame, aligned with track_ids.
+        numbers: Number read per player per frame (None when not read), aligned with track_ids.
+        teams: Team per player per frame, aligned with track_ids.
+
+    Returns:
+        Track ids per frame, with each joined piece renamed to the numbered piece's id.
+    """
+    track_number = majority_vote(track_ids, numbers)
+    track_team: dict[int, Team] = majority_vote(track_ids, teams)
+    seen_at: dict[int, dict[int, CourtPoint]] = {}
+    for frame_index, ids, frame_positions in zip(frame_indices, track_ids, positions, strict=True):
+        for track_id, position in zip(ids, frame_positions, strict=True):
+            seen_at.setdefault(track_id, {})[frame_index] = position
+    canonical: dict[int, int] = {}
+    for unread in sorted(seen_at, key=lambda t: min(seen_at[t])):
+        if unread in track_number or unread not in track_team:
+            continue
+        fits = sorted(
+            (fit, root)
+            for root in seen_at
+            if root in track_number and track_team.get(root) == track_team[unread]
+            if (fit := _join_fit(seen_at[root], seen_at[unread])) is not None
+        )
+        if not fits or (len(fits) > 1 and fits[1][0] - fits[0][0] < JOIN_AMBIGUITY_FT):
+            continue
+        canonical[unread] = fits[0][1]
+        seen_at[fits[0][1]].update(seen_at[unread])
+    return [[canonical.get(t, t) for t in ids] for ids in track_ids]
+
+
+def _join_fit(root: dict[int, CourtPoint], unread: dict[int, CourtPoint]) -> float | None:
+    """Return how far the unread piece is beyond what running allows from the numbered piece, or None.
+
+    Args:
+        root: Numbered piece: frame index -> position.
+        unread: Unread piece: frame index -> position.
+
+    Returns:
+        Feet by which the pieces' gap in space is under the reach allowed by their gap in time (smaller is a
+        closer fit; may be negative), or None when they share a frame or sit more than ``MAX_JOIN_GAP_FRAMES``
+        apart in time or beyond reach.
+    """
+    if root.keys() & unread.keys():
+        return None
+    if min(unread) > max(root):
+        gap_frames = min(unread) - max(root)
+        distance_ft = math.dist(root[max(root)], unread[min(unread)])
+    elif max(unread) < min(root):
+        gap_frames = min(root) - max(unread)
+        distance_ft = math.dist(unread[max(unread)], root[min(root)])
+    else:
+        return None  # interleaved in time: two players, or one gap too tangled to call
+    reach_ft = MAX_JOIN_SPEED_FT_PER_FRAME * gap_frames + JOIN_SLACK_FT
+    if gap_frames > MAX_JOIN_GAP_FRAMES or distance_ft > reach_ft:
+        return None
+    return distance_ft - reach_ft

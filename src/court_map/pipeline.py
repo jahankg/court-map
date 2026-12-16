@@ -71,6 +71,7 @@ from court_map.jerseys import (
     JerseyNumber,
     NoNumberReader,
     NumberReader,
+    join_unread_tracks,
     link_tracks_by_number,
     read_number,
     split_swapped_tracks,
@@ -620,6 +621,13 @@ def postprocess(states: Sequence[FrameState], settings: PipelineSettings) -> tup
     track_ids = link_tracks_by_number(
         [s.frame_index for s in states],
         pieces,
+        [s.numbers or (None,) * len(s.players) for s in states],
+        [[p.team for p in s.players] for s in states],
+    )
+    track_ids = join_unread_tracks(
+        [s.frame_index for s in states],
+        track_ids,
+        [[p.position_ft for p in s.players] for s in states],
         [s.numbers or (None,) * len(s.players) for s in states],
         [[p.team for p in s.players] for s in states],
     )

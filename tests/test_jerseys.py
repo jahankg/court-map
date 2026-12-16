@@ -10,6 +10,7 @@ from court_map.jerseys import (
     JerseyNumber,
     NoNumber,
     NoNumberReader,
+    join_unread_tracks,
     link_tracks_by_number,
     parse_number,
     read_number,
@@ -147,3 +148,60 @@ def test_split_swapped_tracks_short_runs_and_empty_input_are_left_alone() -> Non
     short = _split([(1, 34, 10), (0, 9, 10), (1, 34, 10)])  # 10 < MIN_SWAP_RUN_FRAMES
     assert split_swapped_tracks(*short) == short[0]
     assert split_swapped_tracks([], [], []) == []
+
+
+type _Row = tuple[int, float, int | None, Team | None]  # track id, x_ft, number read, team
+
+
+def _join(frames: dict[int, list[_Row]]) -> list[list[int]]:
+    """Run join_unread_tracks on {frame: rows} with every player at y = 0 ft."""
+    indices = sorted(frames)
+    return join_unread_tracks(
+        indices,
+        [[row[0] for row in frames[i]] for i in indices],
+        [[(row[1], 0.0) for row in frames[i]] for i in indices],
+        [[row[2] for row in frames[i]] for i in indices],
+        [[row[3] for row in frames[i]] for i in indices],
+    )
+
+
+def test_join_unread_gives_the_numbered_pieces_id_to_the_piece_that_follows() -> None:
+    frames: dict[int, list[_Row]] = {
+        0: [(1, 10.0, 9, 0)],
+        1: [(1, 10.5, 9, 0)],
+        5: [(2, 12.0, None, 0)],  # 4 frames later, 1.5 ft on: running pace
+        6: [(2, 12.5, None, 0)],
+    }
+    assert _join(frames) == [[1], [1], [1], [1]]
+
+
+def test_join_unread_also_works_backwards_in_time() -> None:
+    frames: dict[int, list[_Row]] = {0: [(2, 10.0, None, 0)], 3: [(1, 11.0, 9, 0)], 4: [(1, 11.5, 9, 0)]}
+    assert _join(frames) == [[1], [1], [1]]
+
+
+def test_join_unread_leaves_far_late_overlapping_or_other_team_pieces() -> None:
+    far: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0)], 5: [(2, 40.0, None, 0)]}
+    assert _join(far) == [[1], [2]]
+    late: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0)], 100: [(2, 10.0, None, 0)]}
+    assert _join(late) == [[1], [2]]
+    same_frame: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0), (2, 11.0, None, 0)], 1: [(1, 10.0, 9, 0)]}
+    assert _join(same_frame) == [[1, 2], [1]]
+    other_team: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0)], 3: [(2, 11.0, None, 1)]}
+    assert _join(other_team) == [[1], [2]]
+
+
+def test_join_unread_skips_pieces_with_a_number_or_no_team_and_ambiguous_fits() -> None:
+    read: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0)], 3: [(2, 11.0, 7, 0)]}
+    assert _join(read) == [[1], [2]]
+    no_team: dict[int, list[_Row]] = {0: [(1, 10.0, 9, 0)], 3: [(2, 11.0, None, None)]}
+    assert _join(no_team) == [[1], [2]]
+    ambiguous: dict[int, list[_Row]] = {
+        0: [(1, 10.0, 9, 0), (3, 10.5, 7, 0)],
+        3: [(2, 11.0, None, 0)],
+    }
+    assert _join(ambiguous) == [[1, 3], [2]]
+
+
+def test_join_unread_empty_input() -> None:
+    assert join_unread_tracks([], [], [], [], []) == []
